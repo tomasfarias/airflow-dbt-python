@@ -1,5 +1,8 @@
 """Unit test module for URL utility."""
 
+import shutil
+import tarfile
+from pathlib import Path
 from tarfile import TarFile
 from typing import Dict
 from zipfile import ZipFile
@@ -232,6 +235,80 @@ def test_archiving_tar_url_with_custom_name(test_files):
     assert test_files_url.is_dir()
     assert archive_url.exists()
     assert archive_url.name == "my_archive_name.tar.gz"
+
+
+@pytest.mark.parametrize(
+    ("extension", "mode"),
+    (("tar", "w:"), ("tar.gz", "w:gz"), ("tar.bz2", "w:bz2"), ("tar.xz", "w:xz")),
+)
+def test_extracting_compressed_tar_url(tmp_path, test_files, extension, mode):
+    """Test extracting a TarFile with every supported compression."""
+    source_dir = test_files[0].parent.parent
+    url = URL(tmp_path / f"archive.{extension}")
+
+    with tarfile.open(url, mode) as tf:
+        for f in test_files:
+            tf.add(f, arcname=f.relative_to(source_dir))
+
+    url.extract()
+
+    for f in test_files:
+        extracted = tmp_path / f.relative_to(source_dir)
+        assert extracted.read_text() == f.read_text()
+
+
+@pytest.mark.parametrize(
+    ("extension", "compression"),
+    (
+        ("zip", None),
+        ("tar", ""),
+        ("tar.gz", "gz"),
+        ("tar.bz2", "bz2"),
+        ("tar.xz", "xz"),
+    ),
+)
+@pytest.mark.parametrize("dir_name", ("project", "project.v1.2"))
+def test_archiving_and_extracting_url(
+    tmp_path, test_files, extension, compression, dir_name
+):
+    """Test the contents of an archive when it is located in the archived dir."""
+    source_dir = tmp_path / dir_name
+    shutil.copytree(test_files[0].parent.parent, source_dir)
+    expected = sorted(p.relative_to(source_dir) for p in source_dir.rglob("*"))
+
+    archive_url = URL(source_dir).archive(URL(source_dir) / f"archive.{extension}")
+
+    if compression is None:
+        with ZipFile(archive_url) as zf:
+            names = zf.namelist()
+    else:
+        with tarfile.open(archive_url, f"r:{compression}") as tf:
+            names = tf.getnames()
+
+    assert sorted(Path(name) for name in names) == expected
+
+    destination = tmp_path / "destination"
+    destination.mkdir()
+    extract_url = URL(shutil.move(archive_url.path, destination))
+    extract_url.extract()
+    extract_url.unlink()
+
+    assert sorted(p.relative_to(destination) for p in destination.rglob("*")) == (
+        expected
+    )
+
+
+@pytest.mark.parametrize("extension", ("zip", "tar.gz"))
+def test_archiving_single_file_url(tmp_path, extension):
+    """Test archiving a URL that points to a file instead of a dir."""
+    file_path = tmp_path / "a_model.sql"
+    file_path.write_text("SELECT 1")
+
+    archive_url = URL(file_path).archive(URL(tmp_path) / f"archive.{extension}")
+    file_path.unlink()
+    archive_url.extract()
+
+    assert file_path.read_text() == "SELECT 1"
 
 
 def test_archiving_unsupported_url():

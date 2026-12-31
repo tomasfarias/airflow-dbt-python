@@ -4,6 +4,8 @@ import shutil
 from pathlib import Path
 from zipfile import ZipFile
 
+import pytest
+
 from airflow_dbt_python.hooks.fs.local import DbtLocalFsHook
 
 
@@ -183,3 +185,22 @@ def test_upload_dbt_project_to_zip_file(tmpdir, test_files):
     fs_hook.upload_dbt_project(test_files[0].parent.parent, zip_path)
 
     assert zip_path.exists()
+
+
+@pytest.mark.parametrize("archive_name", ("project.zip", "project.tar.gz"))
+def test_upload_and_download_dbt_project_archive(tmp_path, test_files, archive_name):
+    """Test an uploaded archive contains the same project when downloaded."""
+    source_path = tmp_path / "source"
+    shutil.copytree(test_files[0].parent.parent, source_path)
+    expected = sorted(p.relative_to(source_path) for p in source_path.rglob("*"))
+    dest_path = tmp_path / "destination"
+    dest_path.mkdir()
+
+    fs_hook = DbtLocalFsHook()
+    fs_hook.upload_dbt_project(source_path, tmp_path / "remote" / archive_name)
+    project_path = fs_hook.download_dbt_project(
+        tmp_path / "remote" / archive_name, dest_path
+    )
+
+    assert project_path == dest_path
+    assert sorted(p.relative_to(dest_path) for p in dest_path.rglob("*")) == expected
