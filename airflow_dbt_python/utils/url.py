@@ -6,7 +6,7 @@ import os
 import tarfile
 from enum import Enum
 from pathlib import Path
-from typing import Generator, Iterator, NamedTuple, Optional, Union
+from typing import Generator, NamedTuple, Optional, Union
 from urllib.parse import ParseResult, urljoin, urlparse, urlunparse
 from zipfile import ZipFile
 
@@ -450,35 +450,29 @@ def extract_tar_url(url: URL):
         tf.extractall(url.parent)
 
 
-def iter_archive_members(url: URL, archive_url: URL) -> Iterator[tuple[URL, str]]:
-    """Iterate over all paths to archive, with their names relative to url.
-
-    The archive itself may be located under url, so we have to skip it.
-    """
-    base_url = url if url.is_dir() else url.parent
-
-    for _file in url:
-        if _file.path.resolve() == archive_url.path.resolve():
-            continue
-
-        yield _file, str(_file.path.relative_to(base_url.path))
-
-
 def zip_dir_from_url(url: URL, zip_url: URL) -> None:
     """Add all paths to a zip file in zip_url."""
+    base_url = url if url.is_dir() else url.parent
+
     with ZipFile(zip_url, "w") as zf:
-        for _file, arcname in iter_archive_members(url, zip_url):
-            zf.write(_file, arcname=arcname)
+        for _file in url:
+            # The zip file may be located in the directory we are archiving.
+            if os.path.samefile(_file, zip_url):
+                continue
+
+            zf.write(_file, arcname=_file.relative_to(base_url))
 
 
 def tar_dir_from_url(url: URL, tar_url: URL) -> None:
     """Add all paths to a tar file in tar_url."""
+    base_url = url if url.is_dir() else url.parent
     extension = tar_url.suffix.lstrip(".")
     compression = extension if extension in ("gz", "bz2", "xz") else ""
 
     with tarfile.open(tar_url, f"w:{compression}") as tf:  # type: ignore[call-overload]
-        for _file, arcname in iter_archive_members(url, tar_url):
-            tf.add(_file, arcname=arcname, recursive=False)
+        for _file in url:
+            # TarFile.add already skips the tar file itself.
+            tf.add(_file, arcname=_file.relative_to(base_url), recursive=False)
 
 
 if __name__ == "__main__":
