@@ -203,7 +203,9 @@ def test_archiving_zip_url_with_custom_name(test_files):
     test_files_url = URL(test_files_dir)
 
     expected = [str(p.relative_to(test_files_dir)) for p in test_files_dir.rglob("*")]
-    archive_name_url = URL(test_files_url) / "my_archive_name.zip"
+    # Not equal to the URL found when listing the directory, but the same file.
+    same_dir = test_files_dir / ".." / test_files_dir.name
+    archive_name_url = URL(same_dir) / "my_archive_name.zip"
     archive_url = test_files_url.archive(archive_name_url)
 
     assert test_files_url.is_dir()
@@ -250,6 +252,14 @@ def test_archiving_unsupported_url():
 
     with pytest.raises(ValueError):
         u.archive(u)
+
+
+def test_archiving_tar_url_with_unsupported_compression(test_files):
+    """Test archiving fails if tarfile doesn't support the compression."""
+    test_files_url = URL(test_files[0].parent.parent)
+
+    with pytest.raises(tarfile.CompressionError):
+        test_files_url.archive(test_files_url / "my_archive_name.tar.unknown")
 
 
 def test_extracting_unsupported_url():
