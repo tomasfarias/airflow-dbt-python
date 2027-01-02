@@ -6,7 +6,6 @@ import os
 import tarfile
 from enum import Enum
 from pathlib import Path
-from tarfile import TarFile
 from typing import Generator, NamedTuple, Optional, Union
 from urllib.parse import ParseResult, urljoin, urlparse, urlunparse
 from zipfile import ZipFile
@@ -250,6 +249,14 @@ class URL:
         """Check whether URL points to a local file that exists."""
         return self.path.exists()
 
+    def samefile(self, other: URLLike) -> bool:
+        """Check whether this URL and other point to the same local file.
+
+        Unlike ==, this doesn't depend on how each path is written. Both files must
+        exist.
+        """
+        return self.path.samefile(URL(other).path)
+
     def extract(self) -> None:
         """Extract an archive represented by this URL."""
         if not self.is_archive():
@@ -447,27 +454,33 @@ def extract_zip_url(url: URL):
 
 def extract_tar_url(url: URL):
     """Extract the contents of a tar URL."""
-    with TarFile(url, "r") as tf:
+    with tarfile.open(url, "r:*") as tf:
         tf.extractall(url.parent)
 
 
 def zip_dir_from_url(url: URL, zip_url: URL) -> None:
-    """Add all paths to a zip file in tar_url."""
+    """Add all paths to a zip file in zip_url."""
+    base_url = url if url.is_dir() else url.parent
+
     with ZipFile(zip_url, "w") as zf:
         for _file in url:
-            zf.write(_file, arcname=_file.relative_to(url))
+            # The zip file may be located in the directory we are archiving.
+            if _file.samefile(zip_url):
+                continue
+
+            zf.write(_file, arcname=_file.relative_to(base_url))
 
 
 def tar_dir_from_url(url: URL, tar_url: URL) -> None:
     """Add all paths to a tar file in tar_url."""
-    try:
-        compression: str = url.name.rsplit(".", maxsplit=2)[2]
-    except IndexError:
-        compression = ""
+    base_url = url if url.is_dir() else url.parent
+    # tarfile decides which compressions it supports, and "tar" means none.
+    compression = tar_url.suffix.lstrip(".")
 
     with tarfile.open(tar_url, f"w:{compression}") as tf:  # type: ignore[call-overload]
         for _file in url:
-            tf.add(_file)
+            # TarFile.add already skips the tar file itself.
+            tf.add(_file, arcname=_file.relative_to(base_url), recursive=False)
 
 
 if __name__ == "__main__":

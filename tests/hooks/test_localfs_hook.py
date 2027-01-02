@@ -4,7 +4,10 @@ import shutil
 from pathlib import Path
 from zipfile import ZipFile
 
+import pytest
+
 from airflow_dbt_python.hooks.fs.local import DbtLocalFsHook
+from airflow_dbt_python.utils.url import URL
 
 
 def test_download_dbt_profiles(tmpdir, profiles_file):
@@ -171,15 +174,27 @@ def test_download_dbt_project_from_zip_file(tmpdir, dbt_project_file, test_files
     assert result == "col1,col2\n1,2"
 
 
-def test_upload_dbt_project_to_zip_file(tmpdir, test_files):
-    """Test uploading a dbt project to a ZipFile in local path."""
-    zip_dir = tmpdir / "push_dbt_zip"
-    zip_dir.mkdir()
-    zip_path = zip_dir / "project.zip"
+@pytest.mark.parametrize("archive_name", ("project.zip", "project.tar.gz"))
+def test_upload_dbt_project_to_archive(
+    tmp_path, test_files, assert_dir_contents, archive_name
+):
+    """Test uploading a dbt project to an archive that can be downloaded again."""
+    source_path = test_files[0].parent.parent
+    archive_path = tmp_path / "push_dbt_archive" / archive_name
+    archive_path.parent.mkdir()
+    dest_path = tmp_path / "pull_dbt_archive"
+    dest_path.mkdir()
 
-    assert not zip_path.exists()
+    assert not archive_path.exists()
 
     fs_hook = DbtLocalFsHook()
-    fs_hook.upload_dbt_project(test_files[0].parent.parent, zip_path)
+    fs_hook.upload_dbt_project(source_path, archive_path)
 
-    assert zip_path.exists()
+    assert archive_path.exists()
+
+    fs_hook.download_dbt_project(archive_path, dest_path)
+
+    expected = [*test_files, source_path / "dbt_project.yml"]
+    assert_dir_contents(
+        dest_path, [URL(dest_path / f.relative_to(source_path)) for f in expected]
+    )

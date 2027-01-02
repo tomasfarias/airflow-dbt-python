@@ -1,6 +1,6 @@
 """Unit test module for URL utility."""
 
-from tarfile import TarFile
+import tarfile
 from typing import Dict
 from zipfile import ZipFile
 
@@ -147,13 +147,14 @@ def test_extracting_zip_url(tmp_path_factory, test_files, assert_dir_contents):
     assert result == "col1,col2\n1,2"
 
 
-def test_extracting_tar_url(tmp_path_factory, test_files, assert_dir_contents):
+@pytest.mark.parametrize("mode", ("w", "w:gz"))
+def test_extracting_tar_url(tmp_path_factory, test_files, assert_dir_contents, mode):
     """Test extracting URL pointing to TarFile."""
     tar_path = tmp_path_factory.mktemp("testdir") / "archive.tar.gz"
     expected = []
     url = URL(tar_path)
 
-    with TarFile(url, "a") as tf:
+    with tarfile.open(url, mode) as tf:
         for f in test_files:
             # Since files  are in a different temporary directory, we need to zip them
             # with their direct parent, e.g. models/a_model.sql
@@ -201,12 +202,19 @@ def test_archiving_zip_url_with_custom_name(test_files):
     test_files_dir = test_files[0].parent.parent
     test_files_url = URL(test_files_dir)
 
-    archive_name_url = URL(test_files_url) / "my_archive_name.zip"
+    expected = [str(p.relative_to(test_files_dir)) for p in test_files_dir.rglob("*")]
+    # Not equal to the URL found when listing the directory, but the same file.
+    same_dir = test_files_dir / ".." / test_files_dir.name
+    archive_name_url = URL(same_dir) / "my_archive_name.zip"
     archive_url = test_files_url.archive(archive_name_url)
 
     assert test_files_url.is_dir()
     assert archive_url.exists()
     assert archive_url.name == "my_archive_name.zip"
+
+    with ZipFile(archive_url) as zf:
+        names = zf.namelist()
+    assert sorted(name.rstrip("/") for name in names) == sorted(expected)
 
 
 def test_archiving_tar_url(test_files):
@@ -226,12 +234,16 @@ def test_archiving_tar_url_with_custom_name(test_files):
     test_files_dir = test_files[0].parent.parent
     test_files_url = URL(test_files_dir)
 
+    expected = [str(p.relative_to(test_files_dir)) for p in test_files_dir.rglob("*")]
     archive_name_url = URL(test_files_url) / "my_archive_name.tar.gz"
     archive_url = test_files_url.archive(archive_name_url)
 
     assert test_files_url.is_dir()
     assert archive_url.exists()
     assert archive_url.name == "my_archive_name.tar.gz"
+
+    with tarfile.open(archive_url, "r:gz") as tf:
+        assert sorted(tf.getnames()) == sorted(expected)
 
 
 def test_archiving_unsupported_url():
@@ -240,6 +252,14 @@ def test_archiving_unsupported_url():
 
     with pytest.raises(ValueError):
         u.archive(u)
+
+
+def test_archiving_tar_url_with_unsupported_compression(test_files):
+    """Test archiving fails if tarfile doesn't support the compression."""
+    test_files_url = URL(test_files[0].parent.parent)
+
+    with pytest.raises(tarfile.CompressionError):
+        test_files_url.archive(test_files_url / "my_archive_name.tar.unknown")
 
 
 def test_extracting_unsupported_url():
